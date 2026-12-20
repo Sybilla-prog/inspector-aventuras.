@@ -209,6 +209,9 @@ main { padding-top: 26px }
 .rapid label svg { color: #75d6b4 }
 .normal label svg { color: #f0bf74 }
 .slow label svg { color: #b09af4 }
+.delays label { text-align: left; text-wrap: balance; line-height: 1.18 }
+.delays label svg { color: #80c4ef }
+.fixed-rate { color: #b9d8ee; font-weight: 550; overflow-wrap: anywhere }
 .stepper {
   display: flex; min-width: 0; align-items: stretch; min-height: 37px; background: var(--input); border-radius: 8px;
   border: 1px solid #364257; overflow: hidden;
@@ -468,6 +471,9 @@ fieldset > label + label, .prices + label { margin-top: 16px }
   .details-desc { font-size: 12px }
   .modal-body { font-size: 14px }
 }
+@media (min-width: 806px) and (max-width: 940px) {
+  .rate-hint { display: none }
+}
 @media (max-width: 940px) {
   :root { --space: 16px }
   .wrap { width: 95% }
@@ -479,6 +485,7 @@ fieldset > label + label, .prices + label { margin-top: 16px }
   .turn .btn { width: 29px }
   .turn .btn svg { width: 15px }
   .turn label { font-size: 13px }
+  .delays label { gap: 5px }
   .subtotal .sub-check { order: 3; width: 100% }
   .ledger-actions .btn.small { gap: 5px; font-size: 12px }
   .comparison thead th { font-size: 12px }
@@ -602,9 +609,10 @@ fieldset > label + label, .prices + label { margin-top: 16px }
   .turns, .feats { padding-block: 14px }
   .turn-grid { gap: 7px; margin-top: 10px }
   .rate-hint { display: none }
-  .turn, .turn-head { grid-template-columns: minmax(74px,1.15fr) minmax(88px,1.6fr) minmax(44px,.82fr) minmax(47px,.82fr); gap: 7px }
+  .turn, .turn-head { grid-template-columns: minmax(85px,1.3fr) minmax(88px,1.5fr) minmax(44px,.82fr) minmax(47px,.82fr); gap: 7px }
   .turn-head { font-size: 11.5px }
   .turn label { gap: 4px; font-size: 13px }
+  .delays label { font-size: 12.5px }
   .turn b { font-size: 14px }
   #turn-count { font-size: 12px; margin-left: 0 }
   .turn label svg { width: 16px }
@@ -908,8 +916,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 /* Funciones puras. Se usa el mismo motor al abrir index.html y en las pruebas de Node. */
 const Motor = (() => {
   const turnos = { rapid: 'Rápidos', normal: 'Normales', slow: 'Lentos' };
+  const tarifaRetraso = '20';
   const conceptos = { turns: 'Turnos', feats: 'Logros', extra: 'Ajuste final', total: 'Total' };
-  const desglose = { count: 'N.º de turnos', ...turnos };
+  const desglose = { count: 'N.º de turnos', ...turnos, delays: 'Retrasos del máster' };
   const tipos = { bonus: 'Bonificación', deduction: 'Quita', reduction: 'Reducción' };
   const destinos = { turns: 'Turnos', feats: 'Logros', total: 'Total' };
   const estados = { review: 'En corrección', pending: 'Pendiente de consenso', approved: 'Validada' };
@@ -1004,7 +1013,7 @@ const Motor = (() => {
   // El identificador mantiene la selección en cada pestaña al renombrar o borrar.
   const id = () => globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random();
   function personaje(nombre) {
-    return { id: id(), name: nombre, counts: { rapid: '', normal: '', slow: '' }, entries: [],
+    return { id: id(), name: nombre, counts: { rapid: '', normal: '', slow: '', delays: '' }, entries: [],
       changes: [], master: {}, notes: '', done: false };
   }
   function mision(nombre) {
@@ -1029,6 +1038,12 @@ const Motor = (() => {
       valores[k] = n === '0' ? '0' : multiplicar(n, tarifa);
       baseTurnos = sumar(baseTurnos, valores[k]);
     }
+    // Los retrasos se pagan como participación, sin aumentar el recuento de turnos.
+    // Las fichas anteriores a esta opción no tienen counts.delays.
+    const retrasos = leer(p.counts.delays || '0', 'entero');
+    if (retrasos === null) errores.add('Introduce un número entero de retrasos de cero en adelante.');
+    valores.delays = multiplicar(retrasos, tarifaRetraso);
+    baseTurnos = sumar(baseTurnos, valores.delays);
     const baseLogros = p.entries.reduce((s, v) => sumar(s, leer(v)), '0');
     const importes = [];
     function ajustar(destino, base) {
@@ -1075,7 +1090,7 @@ const Motor = (() => {
     const verificado = listo && diferencias === 0 && turns.dif === '0' && feats.dif === '0' &&
       (total.dif === '0' || sumaMaster === valores.total);
     const reparto = repartoDe(valores, leer(m.featRate));
-    return { valores, baseTurnos, baseLogros, sinRedondear: final.saldo, importes, reparto,
+    return { valores, retrasos, baseTurnos, baseLogros, sinRedondear: final.saldo, importes, reparto,
       errores: [...errores], sinTarifa, comparaciones, diferencias, comparados, pendientes,
       listo, sumaMaster, verificado };
   }
@@ -1116,6 +1131,8 @@ const Motor = (() => {
       lineas.push('', (individual ? '' : (i + 1) + '. ') + p.name + ' · ' +
         (p.done ? resultado : 'En revisión'));
       const total = f.comparaciones.total.declarado;
+      const pagoRetrasos = f.retrasos === '0' ? '' : desglose.delays + ' · ' + formato(f.retrasos) +
+        ' × ' + tarifaRetraso + ' = ' + formato(f.valores.delays) + ' ' + unidad;
       const { reparto } = f;
       const porcentajes = [
         (reparto.conAjustes ? 'Reparto antes del ajuste final y redondeo' : 'Reparto') +
@@ -1129,6 +1146,7 @@ const Motor = (() => {
         const calculado = f.sumaMaster !== null && !p.master.total?.trim();
         lineas.push((calculado ? 'Suma de subtotales del máster ' + formato(f.sumaMaster) : 'Total del máster ' + formato(total)) +
           ' · Inspector ' + formato(f.valores.total) + ' ' + unidad, ...porcentajes);
+        if (pagoRetrasos) lineas.push(pagoRetrasos + ' (incluidos en turnos)');
         for (const [k, titulo] of Object.entries({ ...desglose, ...conceptos })) {
           const { declarado, dif } = f.comparaciones[k];
           if (dif !== null && dif !== '0') lineas.push('  ' + titulo + ' · Máster ' + formato(declarado) +
@@ -1139,9 +1157,11 @@ const Motor = (() => {
         if (p.notes.trim()) lineas.push('Observaciones · ' + p.notes.trim());
         return;
       }
-      lineas.push('Turnos base · ' + Object.entries(turnos).map(([k, t]) =>
+      const partidas = Object.entries(turnos).map(([k, t]) =>
         t + ' ' + formato(leer(p.counts[k] || '0', 'entero')) + ' × ' + formato(leer(m.rates[k])) +
-        ' = ' + formato(f.valores[k])).join(' / ') + ' · Suma ' + formato(f.baseTurnos));
+        ' = ' + formato(f.valores[k]));
+      if (pagoRetrasos) partidas.push(pagoRetrasos);
+      lineas.push('Turnos base · ' + partidas.join(' / ') + ' · Suma ' + formato(f.baseTurnos));
       lineas.push('Logros base · ' + (p.entries.length ? p.entries.map(v => formato(v)).join(' + ') + ' = ' : '') + formato(f.baseLogros));
       for (const k of Object.keys(destinos)) {
         p.changes.forEach((a, j) => {
@@ -1176,6 +1196,8 @@ const Motor = (() => {
       'Usa únicamente las tarifas y normas facilitadas. Si falta información o hay ambigüedades, ' +
         'indícalas y deja pendiente la parte que no puedas comprobar. No deduzcas reglas de los resultados declarados.',
       'Para cada personaje, comprueba los recuentos y multiplica los turnos de cada tipo por su tarifa. ' +
+        'Incluye en el subtotal de turnos ' + tarifaRetraso + ' ' + unidad + ' por cada retraso del máster que corresponda al personaje. ' +
+        'Desglosa ese pago una sola vez, sin aumentar el número de turnos jugados. ' +
         'Enumera sus logros en el orden del original y muestra todos los sumandos. Señala posibles omisiones o duplicados. ' +
         'Detalla las bonificaciones, quitas y reducciones justificadas, su base y orden.',
       'Calcula el porcentaje de turnos y el de logros sobre la suma de ambos subtotales corregidos, antes del ajuste final. ' +
@@ -1191,7 +1213,7 @@ const Motor = (() => {
       '', 'RECOMPENSAS ORIGINALES', m.original.trim()
     ].join('\n');
   }
-  return { turnos, conceptos, desglose, tipos, destinos, estados, redondeos, atajos,
+  return { turnos, tarifaRetraso, conceptos, desglose, tipos, destinos, estados, redondeos, atajos,
     leer, formato, pct, textoReferencia, textoRepartoFinal, sumar, personaje, mision, inicial, calcular, resumen, plural,
     discrepancias, informe, promptIA };
 })();
@@ -1224,6 +1246,7 @@ const icono = (() => {
     bolt: 'M13.5 2 4 14h7L10 22l10-12h-7Z',
     sun: 'M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M2 12h2m16 0h2M12 2v2m0 16v2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
     moon: 'M21 14A9 9 0 1 1 10 3c-3 8 3 14 11 11Z',
+    clock: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M12 6.5V12l4 2.5',
     trophy: 'M6.5 3h11v5q0 7-5.5 7T6.5 8ZM6 5H2.5Q2 12 7.5 12M18 5h3.5q.5 7-5 7M12 15v2q0 3-4 4h8q-4-1-4-4',
     undo: 'M4 10h10q6 0 6 5t-6 5H9M9 5l-5 5 5 5',
     scale: 'M12 3v16m-5 2h10M4 7l8-2 8 2M5 7l-4 9q4 4 8 0L5 7Zm14 0-4 9q4 4 8 0l-4-9ZM1 16h8m6 0h8',
@@ -1254,6 +1277,10 @@ const icono = (() => {
   const titulo = (icon, texto) => `<h2>${I(icon, 22)}${texto}</h2>`;
   const unidad = () => esc(state.unit);
   const unidadCorta = () => state.unit === 'grageas' ? 'g.' : state.unit;
+  const filasParticipacion = {
+    rapid: ['bolt', 'turno rápido'], normal: ['sun', 'turno normal'],
+    slow: ['moon', 'turno lento'], delays: ['clock', 'retraso del máster']
+  };
   const storageKey = 'iam.recompensas.v1';
   const main = $('#contenido'), modal = $('#modal');
   const unaColumna = window.matchMedia('(max-width: 805px)');
@@ -1376,17 +1403,22 @@ const icono = (() => {
     </div>`;
   }
   function formularioTurnos(m, p) {
-    const celdas = Object.entries(M.turnos).map(([k, tipo], i) => {
-      const label = tipo.toLowerCase();
+    const celdas = Object.entries(filasParticipacion).map(([k, [icon, singular]]) => {
+      const retrasos = k === 'delays';
+      const tipo = M.desglose[k];
+      const label = retrasos ? tipo : 'Turnos ' + tipo.toLowerCase();
+      const tarifa = retrasos ?
+        `<span class="fixed-rate" title="Importe fijo por retraso">${M.tarifaRetraso} ${esc(unidadCorta())}</span>` :
+        `<input class="rate-field" type="text" inputmode="decimal" autocomplete="off" data-rate="${k}"
+          value="${esc(m.rates[k].replace('.',','))}" aria-label="Tarifa de ${label.toLowerCase()}" title="Tarifa de la misión para todos los personajes" placeholder="—">`;
       return `<div class="turn ${k}">
-        <label for="count-${k}">${I(['bolt','sun','moon'][i], 18)}${tipo}</label>
+        <label for="count-${k}">${I(icon, 18)}<span>${tipo}</span></label>
         <div class="stepper">
-          ${iconBtn('minus', 'minus', 'Restar turno ' + ['rápido','normal','lento'][i], `data-key="${k}" tabindex="-1"`)}
-          <input id="count-${k}" type="text" inputmode="numeric" autocomplete="off" data-count="${k}" aria-label="Turnos ${label}" value="${esc(p.counts[k])}" placeholder="0">
-          ${iconBtn('plus', 'plus', 'Sumar turno ' + ['rápido','normal','lento'][i], `data-key="${k}" tabindex="-1"`)}
+          ${iconBtn('minus', 'minus', 'Restar ' + singular, `data-key="${k}" tabindex="-1"`)}
+          <input id="count-${k}" type="text" inputmode="numeric" autocomplete="off" data-count="${k}" aria-label="${label}" value="${esc(p.counts[k])}" placeholder="0">
+          ${iconBtn('plus', 'plus', 'Sumar ' + singular, `data-key="${k}" tabindex="-1"`)}
         </div>
-        <input class="rate-field" type="text" inputmode="decimal" autocomplete="off" data-rate="${k}"
-          value="${esc(m.rates[k].replace('.',','))}" aria-label="Tarifa de turnos ${label}" title="Tarifa de la misión para todos los personajes" placeholder="—">
+        ${tarifa}
         <b id="rate-${k}"></b>
       </div>`;
     }).join('');
@@ -1395,7 +1427,7 @@ const icono = (() => {
         <button type="button" class="btn link small" data-action="config">${I('sliders')}<span>Tarifas<span class="rate-hint"> de la misión</span></span></button>
       </div>
       <div class="turn-grid">
-        <div class="turn-head"><span>Turno</span><span>Cantidad</span><span title="${unidad()} por turno, para toda la misión">${state.unit === 'grageas' ? 'g./turno' : 'Tarifa'}</span><span>Subtotal</span></div>
+        <div class="turn-head"><span>Concepto</span><span>Cantidad</span><span title="Tarifa en ${unidad()} por turno o retraso">Tarifa</span><span>Subtotal</span></div>
         ${celdas}
       </div>
       <div id="rate-warning" role="status" hidden></div>
@@ -1566,16 +1598,18 @@ const icono = (() => {
     $('.amount').classList.toggle('wide', total.length > 7);
     $('#jump-value').textContent = total + ' ' + unidadCorta();
     $('#feat-total').textContent = fmt(f.baseLogros);
+    for (const k of Object.keys(filasParticipacion)) {
+      $('#rate-' + k).textContent = fmt(f.valores[k]);
+      const n = M.leer(p.counts[k] || '0','entero');
+      $('#count-' + k).setAttribute('aria-invalid', n === null);
+      $('[data-action="minus"][data-key="' + k + '"]').disabled = !n || n === '0';
+    }
     let tarifaInvalida = false;
     for (const k of Object.keys(M.turnos)) {
-      $('#rate-' + k).textContent = fmt(f.valores[k]);
       const sin = f.sinTarifa.includes(M.turnos[k].toLowerCase());
       const invalida = Boolean(m.rates[k].trim() && M.leer(m.rates[k]) === null);
       tarifaInvalida ||= invalida;
       $('[data-rate="' + k + '"]').setAttribute('aria-invalid', sin || invalida);
-      const n = M.leer(p.counts[k] || '0','entero');
-      $('#count-' + k).setAttribute('aria-invalid', n === null);
-      $('[data-action="minus"][data-key="' + k + '"]').disabled = !n || n === '0';
     }
     const warn = $('#rate-warning');
     warn.hidden = !f.sinTarifa.length && !tarifaInvalida;
@@ -1863,6 +1897,7 @@ const icono = (() => {
       <p><strong>Diferencia = calculado − máster.</strong> Un signo positivo indica que el cálculo supera la cifra declarada. Cada fila es independiente, incluso el total.</p>
       <p>Los subtotales de turnos y logros incluyen los ajustes aplicados a cada uno. «Ajuste final» reúne los cambios sobre la suma de ambos. Usa el signo menos para declarar una resta.</p>
       <p>La barra reparte la suma de turnos y logros entre ambos conceptos. «Logros sobre turnos» divide las grageas de logros entre las de turnos y puede superar el 100 %. Si la base es cero o está pendiente, se muestra un guion.</p>
+      <p>Cada retraso del máster suma ${M.tarifaRetraso} ${unidad()} a la participación del personaje. El número de turnos jugados se mantiene. En el desglose puedes comparar el importe de los retrasos antes de ajustes.</p>
       <p>El desglose permite comprobar el número total de turnos y el importe de cada tipo antes de ajustes. Solo se redondea el total si lo configuras.</p>
       <p>Marcar un personaje como corregido registra tu revisión, aunque haya discrepancias para consensuar.</p>`, '');
   }
@@ -2131,5 +2166,5 @@ const icono = (() => {
 })();
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6d1be7409c3bc38',t:'MTc5NzgwMjE4MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6d1be7409c3bc38',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</body>
 </html>
